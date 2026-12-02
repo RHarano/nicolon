@@ -1,0 +1,88 @@
+name: IndexNow submit
+
+# push で変更された記事/ページのクリーンURLを IndexNow（Bing等）に自動送信する。
+# キーは公開仕様（/fc9165d81faea96ca4acf4ffa270790a.txt）なので Secrets 不要。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/index.html'
+      - '!contact/thanks/index.html'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Build URL list and submit to IndexNow
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, json, subprocess, urllib.request, sys
+
+          HOST = "nicosand.com"
+          KEY = "fc9165d81faea96ca4acf4ffa270790a"
+          KEY_LOCATION = "https://nicosand.com/%s.txt" % KEY
+
+          before = os.environ.get("BEFORE", "")
+          after = os.environ.get("AFTER", "HEAD")
+
+          def changed_files():
+              # 通常は before..after の差分。初回push等で before が無効なら直近コミットのみ。
+              if before and set(before) != {"0"}:
+                  r = subprocess.run(["git", "diff", "--name-only", before, after],
+                                     capture_output=True, text=True)
+                  if r.returncode == 0:
+                      return [x for x in r.stdout.splitlines() if x.strip()]
+              r = subprocess.run(["git", "show", "--name-only", "--pretty=", after],
+                                 capture_output=True, text=True)
+              return [x for x in r.stdout.splitlines() if x.strip()]
+
+          urls = []
+          seen = set()
+          for f in changed_files():
+              if not f.endswith("index.html"):
+                  continue
+              if f == "contact/thanks/index.html" or f == "404.html":
+                  continue
+              d = os.path.dirname(f)
+              url = "https://nicosand.com/" if d == "" else "https://nicosand.com/%s/" % d
+              if url not in seen:
+                  seen.add(url)
+                  urls.append(url)
+
+          urls = urls[:9000]  # IndexNow 上限は1万件/回。安全側で制限。
+          if not urls:
+              print("No index.html changes to submit.")
+              sys.exit(0)
+
+          print("Submitting %d URL(s):" % len(urls))
+          for u in urls:
+              print("  ", u)
+
+          payload = json.dumps({
+              "host": HOST, "key": KEY, "keyLocation": KEY_LOCATION, "urlList": urls
+          }).encode("utf-8")
+
+          for endpoint in ("https://api.indexnow.org/indexnow", "https://www.bing.com/indexnow"):
+              req = urllib.request.Request(
+                  endpoint, data=payload,
+                  headers={"Content-Type": "application/json; charset=utf-8"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      print(endpoint, "->", resp.status)
+              except Exception as e:
+                  print(endpoint, "-> ERROR", e)
+          PY
