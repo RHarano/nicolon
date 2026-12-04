@@ -27,3 +27,9 @@ credentials*.json
 client_secret*.json
 application_default_credentials.json
 # nicolon-analytics marker
+
+# Google Business Profile automation (local only — never commit)
+gbp/secrets/
+gbp/.venv/
+token*.json
+gbp/out/

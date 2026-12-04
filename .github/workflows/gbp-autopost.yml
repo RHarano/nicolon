@@ -1,0 +1,66 @@
+name: GBP auto-post
+
+# 毎週月曜 10:00 JST (= 01:00 UTC) に Googleビジネスへ最新情報を投稿。
+# 必要な Secrets が未設定の間はスキップ（失敗しない）。手動実行も可。
+on:
+  schedule:
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+    inputs:
+      theme:
+        description: "強制するテーマ (corporate/workshop/welfare/works/shopping/order)。空ならローテーション"
+        required: false
+        default: ""
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        id: gate
+        env:
+          TOKEN: ${{ secrets.GBP_TOKEN_JSON }}
+          CLIENT: ${{ secrets.GBP_CLIENT_SECRET_JSON }}
+          LOC: ${{ secrets.GBP_LOCATION }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$CLIENT" ] || [ -z "$LOC" ]; then
+            echo "secrets 未設定のためスキップします。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        if: steps.gate.outputs.ready == 'true'
+        run: pip install -q google-auth google-auth-oauthlib requests
+
+      - name: Write secrets
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          mkdir -p gbp/secrets
+          printf '%s' '${{ secrets.GBP_CLIENT_SECRET_JSON }}' > gbp/secrets/client_secret.json
+          printf '%s' '${{ secrets.GBP_TOKEN_JSON }}' > gbp/secrets/token.json
+          printf '{"location":"%s"}' '${{ secrets.GBP_LOCATION }}' > gbp/secrets/config.json
+
+      - name: Generate & post
+        if: steps.gate.outputs.ready == 'true'
+        working-directory: gbp
+        run: |
+          if [ -n "${{ github.event.inputs.theme }}" ]; then
+            python generate_post.py --theme "${{ github.event.inputs.theme }}"
+          else
+            python generate_post.py
+          fi
+          python post.py --payload out/post_*.json
+
+      - name: Cleanup secrets
+        if: always()
+        run: rm -rf gbp/secrets
