@@ -16,3 +16,14 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Analytics tooling (local only — never commit)
+.venv/
+analytics/.venv/
+analytics/secrets/
+*-service-account*.json
+*-sa-key*.json
+credentials*.json
+client_secret*.json
+application_default_credentials.json
+# nicolon-analytics marker
